@@ -1,0 +1,6 @@
+{
+  "name": "Beleza & Estilo — Salão de Beleza",
+  "description": "Aplicativo completo de salão de beleza com Área do Cliente, Portal do Profissional e Painel Administrativo premium.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
