@@ -108,7 +108,7 @@ export const BookingPage: React.FC<BookingPageProps> = ({ embedded = false, onSu
     pushToast('Cupom aplicado', `${found.code} adicionado ao agendamento.`, 'success');
   };
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (!selectedService || !selectedPro || !time || !effectivePaymentMethod) return;
     if (!clientName.trim()) {
       pushToast('Nome obrigatório', 'Informe seu nome completo para confirmar.', 'warning');
@@ -120,8 +120,8 @@ export const BookingPage: React.FC<BookingPageProps> = ({ embedded = false, onSu
       setStep(3);
       return;
     }
-    const created = createAppointment({
-      clientId: currentClient?.id || 'cli-guest',
+    const created = await createAppointment({
+      clientId: currentClient?.id || '',
       clientName: clientName.trim(),
       clientPhone: clientPhone.trim() || currentClient?.phone || undefined,
       serviceId: selectedService.id,
@@ -139,8 +139,6 @@ export const BookingPage: React.FC<BookingPageProps> = ({ embedded = false, onSu
       couponCode: appliedCoupon || undefined,
     });
     if (!created) {
-      setTime('');
-      setStep(3);
       return;
     }
     setConfirmedId(created.id);

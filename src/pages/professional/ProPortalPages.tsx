@@ -890,14 +890,14 @@ export const ProAttendancesPage: React.FC = () => {
 
       <Modal open={modalOpen} onClose={() => setModalOpen(false)} title="Registrar atendimento realizado">
         <form
-          onSubmit={(e) => {
+          onSubmit={async (e) => {
             e.preventDefault();
             const cli = clients.find((c) => c.id === form.clientId) || clients[0];
             const srv = services.find((s) => s.id === form.serviceId) || services[0];
             if (!srv) return;
             const price = srv.isPromo && srv.promoPrice ? srv.promoPrice : srv.price;
-            const created = createAppointment({
-              clientId: cli?.id || 'cli-guest',
+            const created = await createAppointment({
+              clientId: cli?.id || '',
               clientName: cli?.name || 'Cliente presencial',
               serviceId: srv.id,
               serviceName: srv.name,

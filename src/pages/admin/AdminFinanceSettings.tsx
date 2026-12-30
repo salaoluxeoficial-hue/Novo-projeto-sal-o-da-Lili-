@@ -26,15 +26,17 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { useSupabase } from '../../context/SupabaseContext';
 import { AdminSupabaseSyncSection } from '../../components/admin/AdminSupabaseSyncSection';
 import { AdminSupabaseAccountsCard } from '../../components/admin/AdminSupabaseAccountsCard';
 import {
-  MONTHLY_REVENUE_SERIES,
   formatBRL,
   formatDateBR,
   getTodayISO,
   offsetDateISO,
 } from '../../data/seedData';
+import { buildMonthlyRevenueSeries } from '../../lib/supabaseMappers';
+import { cashRegisterRepo } from '../../lib/supabaseService';
 import {
   AdminRole,
   AdminUser,
@@ -74,6 +76,7 @@ const USAGE_LABELS: Record<PaymentMethodConfig['usage'], string> = {
 
 export const AdminFinancePage: React.FC = () => {
   const {
+    appointments,
     transactions,
     paymentMethods,
     createTransaction,
@@ -81,12 +84,45 @@ export const AdminFinancePage: React.FC = () => {
     deleteTransaction,
     pushToast,
   } = useApp();
+  const { configured, role } = useSupabase();
 
   const [tab, setTab] = useState<'all' | 'pagar' | 'receber' | 'caixa'>('all');
   const [period, setPeriod] = useState<'all' | 'today' | '7d' | '30d' | 'month'>('all');
   const [modalOpen, setModalOpen] = useState(false);
+  const [closingCash, setClosingCash] = useState(false);
   const [editing, setEditing] = useState<FinancialTransaction | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<FinancialTransaction | null>(null);
+
+  const revenueSeries = useMemo(
+    () => buildMonthlyRevenueSeries(transactions, appointments),
+    [transactions, appointments]
+  );
+
+  const handleCloseCashRegister = async () => {
+    if (!configured) {
+      pushToast('Banco não conectado', 'Conecte o Supabase para registrar fechamento de caixa oficial.', 'warning');
+      return;
+    }
+    setClosingCash(true);
+    const res = await cashRegisterRepo.close(role, {
+      closingDate: getTodayISO(),
+      openingBalance: 0,
+    });
+    setClosingCash(false);
+    if (res.error) {
+      const msg =
+        res.error.code === 'PGRST202' || res.error.httpStatus === 404
+          ? 'Função close_cash_register ainda não aplicada no Supabase.'
+          : res.error.safeMessage;
+      pushToast('Erro ao fechar caixa', msg, 'danger');
+      return;
+    }
+    pushToast(
+      'Caixa do dia fechado',
+      `Saldo líquido consolidado: ${formatBRL(Number(res.data?.net_balance || 0))}.`,
+      'success'
+    );
+  };
 
   const methodNames = useMemo(
     () => paymentMethods.map((pm) => pm.method),
@@ -209,7 +245,7 @@ export const AdminFinancePage: React.FC = () => {
         <h3 className="text-lg font-serif text-[#FAF8F5] mb-3">Histórico (Entradas vs. Saídas)</h3>
         <div className="h-56 min-w-0 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={MONTHLY_REVENUE_SERIES}>
+            <BarChart data={revenueSeries}>
               <CartesianGrid strokeDasharray="3 3" stroke="rgba(250,248,245,0.06)" />
               <XAxis dataKey="month" stroke="#8E939C" fontSize={12} />
               <YAxis stroke="#8E939C" fontSize={12} />
@@ -241,9 +277,11 @@ export const AdminFinancePage: React.FC = () => {
         {tab === 'caixa' && (
           <GhostButton
             size="sm"
-            onClick={() => pushToast('Fechamento de caixa registrado', 'Resumo concluído para hoje.', 'success')}
+            disabled={closingCash}
+            onClick={() => void handleCloseCashRegister()}
           >
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" /> Fechar caixa do dia
+            <CheckCircle2 className="w-4 h-4 text-emerald-400" />{' '}
+            {closingCash ? 'Fechando caixa...' : 'Fechar caixa do dia'}
           </GhostButton>
         )}
       </div>
@@ -812,10 +850,15 @@ export const AdminReportsPage: React.FC = () => {
       .filter((entry) => entry.value > 0);
   }, [paymentMethods, transactions]);
 
+  const revenueSeries = useMemo(
+    () => buildMonthlyRevenueSeries(transactions, appointments),
+    [transactions, appointments]
+  );
+
   const exportCSV = () => {
     const rows = [
       ['Mês', 'Faturamento', 'Despesas', 'Atendimentos'],
-      ...MONTHLY_REVENUE_SERIES.map((r) => [r.month, r.faturamento, r.despesas, r.atendimentos]),
+      ...revenueSeries.map((r) => [r.month, r.faturamento, r.despesas, r.atendimentos]),
     ];
     const csv = rows.map((r) => r.join(';')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -832,7 +875,7 @@ export const AdminReportsPage: React.FC = () => {
     <div className="space-y-5">
       <SectionHeader
         title="Central de Relatórios"
-        subtitle="Análise consolidada por módulo com gráficos baseados nos registros reais locais e exportação CSV"
+        subtitle="Análise consolidada por módulo com gráficos baseados nos registros reais e exportação CSV"
         action={
           <GoldButton size="sm" onClick={exportCSV}>
             <Download className="w-4 h-4" /> Exportar CSV
@@ -867,7 +910,7 @@ export const AdminReportsPage: React.FC = () => {
           <h3 className="text-lg font-serif text-[#FAF8F5]">Evolução no semestre</h3>
           <div className="h-60 min-w-0 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={MONTHLY_REVENUE_SERIES}>
+              <BarChart data={revenueSeries}>
                 <CartesianGrid strokeDasharray="3 3" stroke="rgba(250,248,245,0.06)" />
                 <XAxis dataKey="month" stroke="#8E939C" fontSize={12} />
                 <YAxis stroke="#8E939C" fontSize={12} />

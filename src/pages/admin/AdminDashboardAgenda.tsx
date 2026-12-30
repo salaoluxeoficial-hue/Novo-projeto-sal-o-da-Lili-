@@ -25,12 +25,12 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import {
-  MONTHLY_REVENUE_SERIES,
   formatBRL,
   formatDateBR,
   getTodayISO,
   offsetDateISO,
 } from '../../data/seedData';
+import { buildMonthlyRevenueSeries } from '../../lib/supabaseMappers';
 import { Appointment, PaymentMethod } from '../../types';
 import {
   ConfirmModal,
@@ -83,11 +83,16 @@ export const AdminDashboardPage: React.FC = () => {
       .slice(0, 5);
   }, [appointments]);
 
+  const revenueSeries = useMemo(
+    () => buildMonthlyRevenueSeries(transactions, appointments),
+    [transactions, appointments]
+  );
+
   return (
     <div className="space-y-6">
       <SectionHeader
         title="Visão Geral do Salão"
-        subtitle="Indicadores calculados a partir dos registros atuais salvos localmente"
+        subtitle="Indicadores calculados em tempo real a partir dos registros confirmados"
       />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
@@ -112,7 +117,7 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
           <div className="h-64 min-w-0 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={MONTHLY_REVENUE_SERIES}>
+              <AreaChart data={revenueSeries}>
                 <defs>
                   <linearGradient id="revFill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#C9A449" stopOpacity={0.45} />
@@ -300,7 +305,7 @@ export const AdminAgendaPage: React.FC = () => {
     setModalOpen(true);
   };
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const cli = clients.find((c) => c.id === form.clientId) || clients[0];
     const srv = services.find((s) => s.id === form.serviceId) || services[0];
@@ -328,7 +333,7 @@ export const AdminAgendaPage: React.FC = () => {
         notes: form.notes,
       });
     } else {
-      const created = createAppointment({
+      const created = await createAppointment({
         clientId: cli.id,
         clientName: cli.name,
         serviceId: srv.id,

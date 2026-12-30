@@ -408,7 +408,7 @@ export const SalonChatWidget: React.FC<SalonChatWidgetProps> = ({ hasBottomNav =
     showTimeOptions(nextDraft);
   };
 
-  const handleConfirmBooking = () => {
+  const handleConfirmBooking = async () => {
     const srv = activeServices.find((s) => s.id === draft.serviceId);
     const pro = activePros.find((p) => p.id === draft.professionalId);
     if (!srv || !pro || !draft.date || !draft.time || !draft.clientName) {
@@ -429,8 +429,8 @@ export const SalonChatWidget: React.FC<SalonChatWidgetProps> = ({ hasBottomNav =
     }
 
     const paymentMethod = draft.paymentMethod || getDefaultPayment();
-    const created = createAppointment({
-      clientId: currentClient?.id || 'cli-guest',
+    const created = await createAppointment({
+      clientId: currentClient?.id || '',
       clientName: draft.clientName,
       clientPhone: draft.clientPhone,
       serviceId: srv.id,
@@ -449,9 +449,9 @@ export const SalonChatWidget: React.FC<SalonChatWidgetProps> = ({ hasBottomNav =
 
     if (!created) {
       appendBot({
-        text: 'Não foi possível concluir porque este horário acabou de ser ocupado. Selecione outro horário disponível:',
+        text: 'Não foi possível confirmar o agendamento agora. Verifique se você está conectado à sua conta ou escolha outro horário disponível.',
+        options: BASE_QUICK_OPTIONS,
       });
-      showTimeOptions({ ...draft, time: undefined });
       return;
     }
 

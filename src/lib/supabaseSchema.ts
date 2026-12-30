@@ -259,6 +259,26 @@ export interface DbProfessionalAuthorization {
   updated_at: string;
 }
 
+export interface DbCashRegisterClosing {
+  id: string;
+  closing_date: string;
+  opening_balance: number;
+  gross_revenue: number;
+  refunds_total: number;
+  expenses_total: number;
+  commissions_total: number;
+  net_balance: number;
+  payment_breakdown: Record<string, number>;
+  status: 'closed' | 'reopened';
+  notes: string | null;
+  closed_by: string | null;
+  closed_at: string;
+  reopened_by: string | null;
+  reopened_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface SupabaseTableRowMap {
   profiles: DbProfile;
   professional_details: DbProfessionalDetails;

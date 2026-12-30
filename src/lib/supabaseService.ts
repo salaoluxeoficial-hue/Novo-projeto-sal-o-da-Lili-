@@ -7,6 +7,7 @@ import {
   type DbAppointmentStatus,
   type DbAuditLog,
   type DbBlockedTime,
+  type DbCashRegisterClosing,
   type DbCommission,
   type DbConversation,
   type DbExpense,
@@ -747,6 +748,46 @@ export const appointmentsRepo = {
     if (!res.error) void logAuditEvent('DELETE_APPOINTMENT', 'appointments', id);
     return res;
   },
+  createSecure: async (payload: {
+    professionalId: string;
+    serviceIds: string[];
+    startsAt: string;
+    customerNotes?: string | null;
+    customerName?: string | null;
+    customerPhone?: string | null;
+    customerId?: string | null;
+  }): Promise<SupabaseOpResult<string>> => {
+    const authErr = await ensureSession('appointments', 'insert');
+    if (authErr) return { data: null, error: authErr };
+    if (!validateUUID(payload.professionalId)) {
+      return { data: null, error: validationError('appointments', 'insert', 'ID de profissional inválido.') };
+    }
+    if (!Array.isArray(payload.serviceIds) || payload.serviceIds.length === 0 || !payload.serviceIds.every(validateUUID)) {
+      return { data: null, error: validationError('appointments', 'insert', 'Selecione ao menos um serviço válido.') };
+    }
+    if (!payload.startsAt || Number.isNaN(Date.parse(payload.startsAt))) {
+      return { data: null, error: validationError('appointments', 'insert', 'Data/hora de início inválida.') };
+    }
+    if (payload.customerId && !validateUUID(payload.customerId)) {
+      return { data: null, error: validationError('appointments', 'insert', 'ID de cliente inválido.') };
+    }
+    const { data, error, status } = await supabase!.rpc('create_secure_appointment', {
+      p_professional_id: payload.professionalId,
+      p_service_ids: payload.serviceIds,
+      p_starts_at: payload.startsAt,
+      p_customer_notes: payload.customerNotes ? sanitizeText(payload.customerNotes, 500) : null,
+      p_customer_name: payload.customerName ? sanitizeText(payload.customerName, 120) : null,
+      p_customer_phone: payload.customerPhone ? sanitizeText(payload.customerPhone, 24) : null,
+      p_customer_id: payload.customerId ?? null,
+    });
+    if (error) {
+      return {
+        data: null,
+        error: classifySupabaseError('appointments', 'insert', status, error.code, error.message),
+      };
+    }
+    return { data: typeof data === 'string' ? data : String(data || ''), error: null };
+  },
 };
 
 export const appointmentServicesRepo = {
@@ -865,6 +906,42 @@ export const inventoryMovementsRepo = {
     if (roleErr) return Promise.resolve({ data: null, error: roleErr });
     return insertRow('inventory_movements', payload);
   },
+  adjustStockAtomic: async (
+    actorRole: AppRole | null | undefined,
+    payload: {
+      productId: string;
+      quantityDelta: number;
+      reason?: string | null;
+      referenceId?: string | null;
+    }
+  ): Promise<SupabaseOpResult<number>> => {
+    const roleErr = ensureActionPermission('inventory_movements', 'insert', actorRole, 'manage_inventory');
+    if (roleErr) return { data: null, error: roleErr };
+    const authErr = await ensureSession('inventory_movements', 'insert');
+    if (authErr) return { data: null, error: authErr };
+    if (!validateUUID(payload.productId)) {
+      return { data: null, error: validationError('inventory_movements', 'insert', 'ID de produto inválido.') };
+    }
+    if (!Number.isInteger(payload.quantityDelta) || payload.quantityDelta === 0) {
+      return { data: null, error: validationError('inventory_movements', 'insert', 'Quantidade de movimentação inválida.') };
+    }
+    if (payload.referenceId && !validateUUID(payload.referenceId)) {
+      return { data: null, error: validationError('inventory_movements', 'insert', 'Referência inválida.') };
+    }
+    const { data, error, status } = await supabase!.rpc('adjust_product_stock', {
+      p_product_id: payload.productId,
+      p_quantity_delta: payload.quantityDelta,
+      p_reason: payload.reason ? sanitizeText(payload.reason, 200) : null,
+      p_reference_id: payload.referenceId ?? null,
+    });
+    if (error) {
+      return {
+        data: null,
+        error: classifySupabaseError('inventory_movements', 'insert', status, error.code, error.message),
+      };
+    }
+    return { data: Number(data), error: null };
+  },
 };
 
 // ---------- 15. PAYMENTS, 16. COMMISSIONS, 17. EXPENSES ----------
@@ -902,6 +979,42 @@ export const paymentsRepo = {
     const res = await updateRowById('payments', 'id', id, { status, paid_at: paidAt });
     if (!res.error) void logAuditEvent('UPDATE_PAYMENT_STATUS', 'payments', id, { status });
     return res;
+  },
+  registerAppointmentPaymentAndCommission: async (
+    actorRole: AppRole | null | undefined,
+    payload: {
+      appointmentId: string;
+      amount: number;
+      method: DbPaymentMethod;
+      externalReference?: string | null;
+    }
+  ): Promise<SupabaseOpResult<{ payment_id: string; commission_id: string | null; appointment_id: string }>> => {
+    const roleErr = ensureActionPermission('payments', 'insert', actorRole, 'manage_finance');
+    if (roleErr) return { data: null, error: roleErr };
+    const authErr = await ensureSession('payments', 'insert');
+    if (authErr) return { data: null, error: authErr };
+    if (!validateUUID(payload.appointmentId)) {
+      return { data: null, error: validationError('payments', 'insert', 'ID de agendamento inválido.') };
+    }
+    if (!validatePositiveAmount(payload.amount)) {
+      return { data: null, error: validationError('payments', 'insert', 'Valor de pagamento inválido.') };
+    }
+    const { data, error, status } = await supabase!.rpc('register_appointment_payment_and_commission', {
+      p_appointment_id: payload.appointmentId,
+      p_amount: payload.amount,
+      p_method: payload.method,
+      p_external_reference: payload.externalReference ? sanitizeText(payload.externalReference, 120) : null,
+    });
+    if (error) {
+      return {
+        data: null,
+        error: classifySupabaseError('payments', 'insert', status, error.code, error.message),
+      };
+    }
+    return {
+      data: data as { payment_id: string; commission_id: string | null; appointment_id: string },
+      error: null,
+    };
   },
 };
 
@@ -1212,3 +1325,109 @@ export const professionalAuthRepo = {
   },
 };
 
+// ---------- 23. FECHAMENTO DE CAIXA (cash_register_closings) ----------
+export const cashRegisterRepo = {
+  list: async (
+    actorRole: AppRole | null | undefined
+  ): Promise<SupabaseOpResult<DbCashRegisterClosing[]>> => {
+    const roleErr = ensureActionPermission('payments', 'select', actorRole, 'manage_finance');
+    if (roleErr) return { data: null, error: roleErr };
+    const authErr = await ensureSession('payments', 'select');
+    if (authErr) return { data: null, error: authErr };
+    const { data, error, status } = await supabase!
+      .from('cash_register_closings')
+      .select('id,closing_date,opening_balance,gross_revenue,refunds_total,expenses_total,commissions_total,net_balance,payment_breakdown,status,notes,closed_by,closed_at,reopened_by,reopened_at,created_at,updated_at')
+      .order('closing_date', { ascending: false })
+      .limit(90);
+    if (error) {
+      return {
+        data: null,
+        error: classifySupabaseError('payments', 'select', status, error.code, error.message),
+      };
+    }
+    return { data: (data || []) as DbCashRegisterClosing[], error: null };
+  },
+  isDateClosed: async (dateISO: string): Promise<SupabaseOpResult<boolean>> => {
+    const authErr = await ensureSession('payments', 'select');
+    if (authErr) return { data: null, error: authErr };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateISO)) {
+      return { data: null, error: validationError('payments', 'select', 'Data inválida (use AAAA-MM-DD).') };
+    }
+    const { data, error, status } = await supabase!.rpc('is_cash_date_closed', {
+      p_date: dateISO,
+    });
+    if (error) {
+      return {
+        data: null,
+        error: classifySupabaseError('payments', 'select', status, error.code, error.message),
+      };
+    }
+    return { data: Boolean(data), error: null };
+  },
+  close: async (
+    actorRole: AppRole | null | undefined,
+    payload: { closingDate: string; openingBalance?: number; notes?: string | null }
+  ): Promise<SupabaseOpResult<DbCashRegisterClosing>> => {
+    const roleErr = ensureActionPermission('payments', 'insert', actorRole, 'manage_finance');
+    if (roleErr) return { data: null, error: roleErr };
+    const authErr = await ensureSession('payments', 'insert');
+    if (authErr) return { data: null, error: authErr };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.closingDate)) {
+      return { data: null, error: validationError('payments', 'insert', 'Data de fechamento inválida.') };
+    }
+    const opening = payload.openingBalance ?? 0;
+    if (typeof opening !== 'number' || !Number.isFinite(opening) || opening < 0) {
+      return { data: null, error: validationError('payments', 'insert', 'Saldo inicial inválido.') };
+    }
+    const { data, error, status } = await supabase!.rpc('close_cash_register', {
+      p_closing_date: payload.closingDate,
+      p_opening_balance: opening,
+      p_notes: payload.notes ? sanitizeText(payload.notes, 400) : null,
+    });
+    if (error) {
+      return {
+        data: null,
+        error: classifySupabaseError('payments', 'insert', status, error.code, error.message),
+      };
+    }
+    return { data: data as DbCashRegisterClosing, error: null };
+  },
+  reopen: async (
+    actorRole: AppRole | null | undefined,
+    payload: { closingDate: string; reason: string }
+  ): Promise<SupabaseOpResult<DbCashRegisterClosing>> => {
+    if (actorRole !== 'admin') {
+      return {
+        data: null,
+        error: {
+          table: 'payments',
+          operation: 'update',
+          httpStatus: 403,
+          source: 'RLS',
+          message: 'Somente administrador (ADM) pode reabrir um caixa fechado.',
+          safeMessage: 'Somente o administrador pode reabrir um caixa fechado.',
+        },
+      };
+    }
+    const authErr = await ensureSession('payments', 'update');
+    if (authErr) return { data: null, error: authErr };
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(payload.closingDate)) {
+      return { data: null, error: validationError('payments', 'update', 'Data de fechamento inválida.') };
+    }
+    const cleanReason = sanitizeText(payload.reason || '', 300);
+    if (!cleanReason) {
+      return { data: null, error: validationError('payments', 'update', 'Informe o motivo obrigatório para reabrir o caixa.') };
+    }
+    const { data, error, status } = await supabase!.rpc('reopen_cash_register', {
+      p_closing_date: payload.closingDate,
+      p_reason: cleanReason,
+    });
+    if (error) {
+      return {
+        data: null,
+        error: classifySupabaseError('payments', 'update', status, error.code, error.message),
+      };
+    }
+    return { data: data as DbCashRegisterClosing, error: null };
+  },
+};

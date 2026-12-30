@@ -196,6 +196,24 @@ export const SupabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const authFlowInProgressRef = useRef<boolean>(false);
+  const conversationsRef = useRef<DbConversation[]>([]);
+  const authCtxRef = useRef<{ role: AppRole | null; userId: string | null; mfaPending: boolean }>({
+    role: null,
+    userId: null,
+    mfaPending: false,
+  });
+
+  useEffect(() => {
+    conversationsRef.current = data.conversations;
+  }, [data.conversations]);
+
+  useEffect(() => {
+    authCtxRef.current = {
+      role: profile?.role ?? null,
+      userId: session?.user?.id ?? null,
+      mfaPending: Boolean(mfaNextLevel === 'aal2' && mfaCurrentLevel !== 'aal2'),
+    };
+  }, [profile?.role, session?.user?.id, mfaNextLevel, mfaCurrentLevel]);
 
   const clearAuthState = useCallback(() => {
     setSession(null);
@@ -273,7 +291,14 @@ export const SupabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         appointments: appointmentsRepo.list,
         appointment_services: appointmentServicesRepo.list,
         conversations: conversationsRepo.list,
-        messages: () => Promise.resolve({ data: [], error: null }),
+        messages: async () => {
+          const convs = conversationsRef.current.slice(0, 10);
+          if (convs.length === 0) return { data: [], error: null };
+          const allMsgs = await Promise.all(convs.map((c) => messagesRepo.listByConversation(c.id)));
+          const firstErr = allMsgs.find((r) => r.error)?.error ?? null;
+          if (firstErr) return { data: null, error: firstErr };
+          return { data: allMsgs.flatMap((r) => r.data || []), error: null };
+        },
         product_categories: productCategoriesRepo.list,
         products: productsRepo.list,
         inventory_movements: inventoryMovementsRepo.list,
@@ -399,6 +424,7 @@ export const SupabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             'social_links',
             'service_categories',
             'services',
+            'professional_services',
             'product_categories',
             'products',
             'professional_details',
@@ -520,11 +546,7 @@ export const SupabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     void getSupabaseSession().then((initialSession) => {
       if (!active) return;
       setSession(initialSession);
-      if (initialSession) {
-        void refreshAll();
-      } else {
-        setLoading(false);
-      }
+      void refreshAll({ sessionOverride: initialSession });
     });
 
     const unsub = onSupabaseAuthChange((event, nextSession) => {
@@ -573,7 +595,9 @@ export const SupabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       onChange: (table: SupabaseTableName, payload: RealtimePayload) => {
         setLastRealtimeEvent({ table, eventType: payload.eventType, at: Date.now() });
         if (table === 'messages') {
-          const convId = String((payload.new as Record<string, unknown>)?.conversation_id || '');
+          const nextConvId = String((payload.new as Record<string, unknown>)?.conversation_id || '');
+          const oldConvId = String((payload.old as Record<string, unknown>)?.conversation_id || '');
+          const convId = nextConvId || oldConvId;
           if (convId) {
             void messagesRepo.listByConversation(convId).then((res) => {
               if (!res.error && res.data) {
@@ -583,9 +607,11 @@ export const SupabaseProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 });
               }
             });
+          } else {
+            void loadSingleTable('messages', authCtxRef.current);
           }
         } else {
-          void loadSingleTable(table);
+          void loadSingleTable(table, authCtxRef.current);
         }
       },
     });
